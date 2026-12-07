@@ -1,0 +1,11 @@
+fastapi==0.135.1
+uvicorn==0.41.0
+SQLAlchemy==2.0.48
+asyncpg==0.31.0
+alembic==1.18.4
+arq==0.28.0
+httpx==0.28.1
+pydantic-settings==2.16.3
+PyJWT[crypto]==2.15.1
+openai==2.26.0
+unidiff==0.7.5
