@@ -12,6 +12,7 @@ export interface Viewer {
 
 export interface PublicConfig {
   oauth_enabled: boolean
+  oauth_login_url?: string
   install_url: string | null
   ai_enabled: boolean
   risk_gate_enabled: boolean
@@ -31,14 +32,18 @@ export interface Repository {
   is_active: boolean
   installation_available: boolean
   daily_request_estimate: number
+  github_created_at: string | null
+  merge_gate_enabled: boolean
 }
 
-export type RepositoryOverview = Repository & { metrics: Metrics }
-export type Settings = Partial<Pick<Repository, 'is_active' | 'daily_request_estimate'>>
+export type RepositoryOverview = Repository & { metrics: Metrics; latest_pr_at: string | null }
+export type Settings = Partial<Pick<Repository, 'is_active' | 'daily_request_estimate' | 'merge_gate_enabled'>>
+export type OnboardingRepository = Pick<Repository, 'id' | 'is_active' | 'daily_request_estimate'>
 
 export interface RepositoryPage {
   repositories: RepositoryOverview[]
   metrics: Metrics
+  comparison?: { current: Metrics; previous: Metrics }
 }
 
 export interface Analysis {
