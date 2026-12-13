@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Filter, GitPullRequest, Search } from 'lucide-react'
 import { Link, Navigate, useParams } from 'react-router-dom'
 import { dataSource } from './api'
 import { Empty, MetricsCards, Notice, Risk, Select, TrendChart, TrendControls, type ChartMode } from './components'
 import { costDelta, count, dayLabel } from './format'
+import { workspacePath } from './navigation'
 import { useRepositories } from './Overview'
 import { initialFilters, type PublicConfig, type Status } from './types'
 
@@ -12,6 +13,16 @@ function RepositoryHistory({ repoId, demo, config }: { repoId: string; demo: boo
   const [filter, setFilter] = useState(initialFilters)
   const [search, setSearch] = useState('')
   const [mode, setMode] = useState<ChartMode>('risk')
+  const client = useQueryClient()
+  const gate = useMutation({
+    mutationFn: (enabled: boolean) => dataSource(demo).settings(repoId, { merge_gate_enabled: enabled }),
+    onSuccess: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['history', demo, repoId] }),
+        client.invalidateQueries({ queryKey: ['repos', demo] }),
+      ])
+    },
+  })
   const query = useQuery({
     queryKey: ['history', demo, repoId, filter],
     queryFn: () => dataSource(demo).history(repoId, filter),
@@ -30,12 +41,20 @@ function RepositoryHistory({ repoId, demo, config }: { repoId: string; demo: boo
   const pages = Math.max(1, Math.ceil(data.total / data.page_size))
   return <>
     <header className="page-head">
-      <div><Link className="breadcrumb" to="/repositories">Repositories</Link>
+      <div><Link className="breadcrumb" to={workspacePath(demo, '/repositories')}>Repositories</Link>
         <h1>{data.repository.full_name}</h1><p>Risk scores and estimated monthly cost changes by pull request.</p></div>
       {!demo && <a className="button secondary" href={'https://github.com/' + data.repository.full_name}
         target="_blank" rel="noreferrer">View on GitHub</a>}
     </header>
-    <MetricsCards metrics={data.metrics} enabled={demo || config.risk_gate_enabled} />
+    {!demo && <section className="panel merge-gate">
+      <div><h2>Merge Gate</h2><p>Request changes on GitHub when a PR scores 70 or higher.</p></div>
+      <button className="switch" type="button" role="switch" aria-label="Merge Gate"
+        aria-checked={data.repository.merge_gate_enabled}
+        disabled={gate.isPending || !data.repository.installation_available}
+        onClick={() => gate.mutate(!data.repository.merge_gate_enabled)}><span /></button>
+      {gate.error && <Notice error>{gate.error.message}</Notice>}
+    </section>}
+    <MetricsCards metrics={data.metrics} enabled={demo || config.risk_gate_enabled || data.repository.merge_gate_enabled} />
     <section className="panel trend-panel wide-chart" aria-labelledby="history-trend-title">
       <div className="section-head">
         <div><h2 id="history-trend-title">Risk & cost trends</h2>
@@ -69,7 +88,7 @@ function RepositoryHistory({ repoId, demo, config }: { repoId: string; demo: boo
         <thead><tr><th scope="col">Pull request</th><th scope="col">Risk score</th>
           <th scope="col">Monthly cost delta</th><th scope="col">Commit</th><th scope="col">Scanned</th></tr></thead>
         <tbody>{data.items.map(analysis => <tr key={analysis.id}>
-          <td><Link className="repo-cell" to={'/analyses/' + analysis.id}>
+          <td><Link className="repo-cell" to={workspacePath(demo, '/analyses/' + analysis.id)}>
             <span className="repo-icon"><GitPullRequest size={17} /></span>
             <span><strong>{analysis.pr_title || 'Pull request'}</strong><small>#{analysis.pr_number}</small></span>
           </Link></td>
@@ -96,7 +115,7 @@ function RepositoryHistory({ repoId, demo, config }: { repoId: string; demo: boo
 
 export function HistoryRoute({ demo, config }: { demo: boolean; config: PublicConfig }) {
   const { repoId } = useParams()
-  return repoId ? <RepositoryHistory key={repoId} repoId={repoId} demo={demo} config={config} /> : <Navigate to="/" replace />
+  return repoId ? <RepositoryHistory key={repoId} repoId={repoId} demo={demo} config={config} /> : <Navigate to={workspacePath(demo)} replace />
 }
 
 export function ActivityRoute({ demo }: { demo: boolean }) {
@@ -122,9 +141,9 @@ export function ActivityRoute({ demo }: { demo: boolean }) {
           <thead><tr><th scope="col">Pull request</th><th scope="col">Repository</th><th scope="col">Risk score</th>
             <th scope="col">Monthly cost delta</th><th scope="col">Scanned</th></tr></thead>
           <tbody>{rows.map(row => <tr key={row.id}>
-            <td><Link className="repo-cell" to={'/analyses/' + row.id}><span className="repo-icon"><GitPullRequest size={17} /></span>
+            <td><Link className="repo-cell" to={workspacePath(demo, '/analyses/' + row.id)}><span className="repo-icon"><GitPullRequest size={17} /></span>
               <span><strong>{row.pr_title || 'Pull request'}</strong><small>#{row.pr_number}</small></span></Link></td>
-            <td><Link className="table-link" to={'/repos/' + row.repo_id}>{row.repository_name}</Link></td>
+            <td><Link className="table-link" to={workspacePath(demo, '/repos/' + row.repo_id)}>{row.repository_name}</Link></td>
             <td><Risk analysis={row} /></td>
             <td className="mono">{row.status === 'completed' ? costDelta(row.estimated_monthly_cost_delta) : '—'}</td>
             <td><time dateTime={row.created_at}>{dayLabel(row.created_at)}</time></td>

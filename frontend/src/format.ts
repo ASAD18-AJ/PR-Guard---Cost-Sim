@@ -11,6 +11,9 @@ export function dayLabel(value: string) {
   return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(value))
 }
 
+const repositoryDate = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+export const dateLabel = (value: string) => repositoryDate.format(new Date(value))
+
 export function relativeTime(value: string) {
   const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(value)) / 60_000))
   if (minutes < 1) return 'Just now'
