@@ -1,4 +1,4 @@
-import type { Activity, Analysis, AnalysisDetail, History, HistoryFilter, Language, Metrics, RepositoryOverview, Settings } from './types'
+import type { Activity, Analysis, AnalysisDetail, History, HistoryFilter, Language, Metrics, RepositoryOverview } from './types'
 
 const numberOfDays = 30
 const day = 86_400_000
@@ -58,20 +58,29 @@ function metrics(rows: Analysis[]): Metrics {
   }
 }
 
-const repos: RepositoryOverview[] = catalog.map(repo => ({
-  id: repo.id, full_name: repo.full_name, is_active: repo.active, installation_available: true,
-  daily_request_estimate: repo.requests, metrics: metrics(analyses.filter(row => row.repo_id === repo.id)),
-}))
+const repos: RepositoryOverview[] = catalog.map((repo, index) => {
+  const rows = analyses.filter(row => row.repo_id === repo.id)
+  return {
+    id: repo.id, full_name: repo.full_name, is_active: repo.active, installation_available: true,
+    daily_request_estimate: repo.requests, metrics: metrics(rows),
+    github_created_at: dateAt(45 + index * 38), latest_pr_at: rows[0]?.created_at ?? null, merge_gate_enabled: false,
+  }
+})
 
 export function demoRepos() {
-  return { repositories: repos.map(repo => ({ ...repo })), metrics: metrics(analyses) }
-}
-
-export function demoSettings(id: string, settings: Settings) {
-  const repo = repos.find(item => item.id === id)
-  if (!repo) throw new Error('Repository was not found')
-  Object.assign(repo, settings)
-  return { ...repo }
+  const last14Days = startingTime - 14 * day
+  const last28Days = startingTime - 28 * day
+  return {
+    repositories: repos.map(repo => ({ ...repo })),
+    metrics: metrics(analyses),
+    comparison: {
+      current: metrics(analyses.filter(row => Date.parse(row.created_at) >= last14Days)),
+      previous: metrics(analyses.filter(row => {
+        const time = Date.parse(row.created_at)
+        return time >= last28Days && time < last14Days
+      })),
+    },
+  }
 }
 
 export function demoActivity(): Activity[] {

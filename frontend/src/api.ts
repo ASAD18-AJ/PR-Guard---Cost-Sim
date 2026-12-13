@@ -1,5 +1,5 @@
-import { demoActivity, demoDetail, demoHistory, demoRepos, demoSettings, demoTests } from './demo'
-import type { Activity, AnalysisDetail, History, HistoryFilter, Language, PublicConfig, Repository, RepositoryPage, Settings, Viewer } from './types'
+import { demoActivity, demoDetail, demoHistory, demoRepos, demoTests } from './demo'
+import type { Activity, AnalysisDetail, History, HistoryFilter, Language, OnboardingRepository, PublicConfig, Repository, RepositoryPage, Settings, Viewer } from './types'
 
 const root = '/api/v1'
 
@@ -29,25 +29,26 @@ export const noConfig: PublicConfig = {
   oauth_enabled: false, install_url: null, ai_enabled: false, risk_gate_enabled: false,
 }
 
+export function githubLoginUrl(config?: PublicConfig) {
+  return config?.oauth_login_url || root + '/auth/github/login'
+}
+
 export const auth = {
   config: () => request<PublicConfig>('/auth/config'),
-  viewer: async () => {
-    try { return await request<Viewer>('/auth/me') }
-    catch (error) {
-      if (error instanceof ApiError && error.status === 401) return null
-      throw error
-    }
-  },
+  viewer: () => request<Viewer | null>('/auth/session'),
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
+  sync: () => request<{ connected: number }>('/auth/github/sync', { method: 'POST' }),
+  configure: (repositories: OnboardingRepository[]) => request<void>('/repos/onboarding', json('POST', repositories)),
 }
 
 export function dataSource(demo: boolean) {
   return {
     repos: async () => demo ? demoRepos() : request<RepositoryPage>('/repos'),
     activity: async () => demo ? demoActivity() : request<Activity[]>('/repos/activity'),
-    settings: async (id: string, settings: Settings) => demo
-      ? demoSettings(id, settings)
-      : request<Repository>('/repos/' + id + '/settings', json('PATCH', settings)),
+    settings: async (id: string, settings: Settings) => {
+      if (demo) throw new Error('The demo workspace is read-only')
+      return request<Repository>('/repos/' + id + '/settings', json('PATCH', settings))
+    },
     history: async (repo: string, filter: HistoryFilter) => {
       if (demo) return demoHistory(repo, filter)
       const query = new URLSearchParams({

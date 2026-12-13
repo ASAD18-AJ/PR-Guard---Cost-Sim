@@ -1,12 +1,16 @@
 import { lazy, Suspense, type ReactNode } from 'react'
-import { Activity, ChevronDown, CircleAlert, GitPullRequest, Layers3, ShieldCheck, TrendingDown } from 'lucide-react'
+import { Activity, ArrowDownRight, ArrowUpRight, ChevronDown, CircleAlert, GitPullRequest, Layers3, TrendingDown } from 'lucide-react'
 import { count, currency, riskBand } from './format'
-import type { Analysis, Metrics, TrendPoint } from './types'
+import type { Analysis, Metrics, RepositoryPage, TrendPoint } from './types'
 
-export function Brand() {
+export function Brand({ compact = false }: { compact?: boolean }) {
   return <div className="brand">
-    <span className="brand-icon"><ShieldCheck size={21} strokeWidth={2.2} /></span>
-    <div><strong>PR Guard</strong><span>& Cost Sim</span></div>
+    <span className="brand-icon"><svg viewBox="0 0 28 28" width="23" height="23" fill="none" aria-hidden="true">
+      <path d="M14 2.8 23 6v6.7c0 5.1-3.5 9.4-9 12.2-5.5-2.8-9-7.1-9-12.2V6L14 2.8Z"
+        stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
+      <path d="M9.4 10.6h3.4m3.1 5.3h3.6m-1.8-1.8v3.6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+    </svg></span>
+    <div><strong>PR-Guard</strong>{!compact && <span>&amp; Cost-Sim</span>}</div>
   </div>
 }
 
@@ -31,21 +35,42 @@ export function Risk({ analysis }: { analysis: Pick<Analysis, 'status' | 'risk_s
   </span>
 }
 
-export function MetricsCards({ metrics, enabled }: { metrics: Metrics; enabled: boolean }) {
+export function MetricsCards({ metrics, enabled, comparison }: {
+  metrics: Metrics; enabled: boolean; comparison?: RepositoryPage['comparison']
+}) {
   const stats = [
-    { title: 'Total PRs Scanned', value: count(metrics.scanned), note: 'Unique pull requests analyzed', icon: GitPullRequest, tone: 'mint' },
-    { title: 'High-Risk PRs Blocked', value: count(metrics.high_risk_blocked), note: enabled ? 'GitHub risk gate failures' : count(metrics.high_risk) + ' flagged high risk · gate off', icon: Activity, tone: 'amber' },
-    { title: 'Est. Monthly Cost Saved', value: currency(metrics.estimated_monthly_cost_saved), note: 'Projected savings at current traffic', icon: TrendingDown, tone: 'violet' },
-  ]
+    { field: 'scanned', title: 'PRs scanned', value: count(metrics.scanned), note: 'Unique pull requests analyzed', icon: GitPullRequest, tone: 'mint' },
+    { field: 'high_risk_blocked', title: 'High-risk PRs blocked', value: count(metrics.high_risk_blocked), note: enabled ? 'GitHub risk gate failures' : count(metrics.high_risk) + ' flagged high risk · gate off', icon: Activity, tone: 'amber' },
+    { field: 'estimated_monthly_cost_saved', title: 'Estimated monthly savings', value: currency(metrics.estimated_monthly_cost_saved), note: 'Projected savings at current traffic', icon: TrendingDown, tone: 'violet' },
+  ] as const
   return <div className="metrics-grid">
-    {stats.map(({ title, value, note, icon: Icon, tone }) => (
+    {stats.map(({ field, title, value, note, icon: Icon, tone }) => (
       <article className="panel metric" key={title}>
         <div className="metric-head"><span>{title}</span><span className={'metric-icon ' + tone}><Icon size={18} /></span></div>
         <div className="metric-value">{value}</div>
-        <div className="metric-note">{note}</div>
+        <div className="metric-footer">
+          {comparison && <MetricChange current={Number(comparison.current[field])} previous={Number(comparison.previous[field])}
+            dollars={field === 'estimated_monthly_cost_saved'} />}
+          <span className="metric-note">{note}</span>
+        </div>
       </article>
     ))}
   </div>
+}
+
+function MetricChange({ current, previous, dollars }: { current: number; previous: number; dollars: boolean }) {
+  const delta = current - previous
+  const Arrow = delta > 0 ? ArrowUpRight : ArrowDownRight
+  let value = 'No change'
+  if (delta !== 0) {
+    value = previous > 0
+      ? new Intl.NumberFormat('en-US', { style: 'percent', signDisplay: 'always', maximumFractionDigits: 1 }).format(delta / previous)
+      : dollars ? currency(delta, { signDisplay: 'always' }) : '+' + count(delta)
+  }
+  return <span className={'metric-delta' + (delta > 0 ? ' positive' : delta < 0 ? ' negative' : '')}
+    title="Compares activity in the last 14 days with the preceding 14 days">
+    {delta !== 0 && <Arrow size={13} />}{value}<span>vs prior 14d</span>
+  </span>
 }
 
 export type ChartMode = 'risk' | 'cost'
