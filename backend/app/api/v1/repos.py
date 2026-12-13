@@ -1,19 +1,28 @@
+from datetime import UTC, datetime, timedelta
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Body, HTTPException, Query, Response
 from sqlalchemy import func, or_, select
 
 from app.core.auth import CurrentUser, Db
 from app.models import PRAnalysis, Repository
 from app.models.entities import AnalysisStatus
 from app.schemas.dashboard import (
-    ActivityRead, AnalysisPage, AnalysisRead, Metrics, RepositoryOverview, RepositoryPage, RepositoryRead,
+    ActivityRead, AnalysisPage, AnalysisRead, Metrics, MetricsComparison, OnboardingRepository, RepositoryOverview, RepositoryPage, RepositoryRead,
     RepositorySettings,
 )
 from app.services.analytics import repository_metrics, repository_trend
 from app.services.analyzer_service import HIGH_RISK
 
 router = APIRouter(prefix="/repos", tags=["repositories"])
+
+
+def combined_metrics(by_repo: dict[UUID, Metrics]) -> Metrics:
+    return Metrics(**{
+        field: sum(getattr(value, field) for value in by_repo.values())
+        for field in Metrics.model_fields
+    })
 
 
 async def owned_repository(session: Db, user: CurrentUser, id_: UUID) -> Repository:
@@ -27,22 +36,31 @@ async def owned_repository(session: Db, user: CurrentUser, id_: UUID) -> Reposit
 
 @router.get("", response_model=RepositoryPage)
 async def list_repositories(session: Db, user: CurrentUser):
-    repos = (await session.scalars(
-        select(Repository).where(Repository.user_id == user.id, Repository.owner_authorized)
-        .order_by(Repository.full_name)
+    latest_pr_at = (
+        select(PRAnalysis.created_at)
+        .where(PRAnalysis.repo_id == Repository.id)
+        .order_by(PRAnalysis.created_at.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    repos = (await session.execute(
+        select(Repository, latest_pr_at).where(Repository.user_id == user.id, Repository.owner_authorized)
+        .order_by(Repository.github_created_at.desc().nulls_last(), Repository.full_name)
     )).all()
     by_repo = await repository_metrics(session, user.id)
-    metrics = Metrics(**{
-        field: sum(getattr(value, field) for value in by_repo.values())
-        for field in Metrics.model_fields
-    })
+    end = datetime.now(UTC)
+    interval = timedelta(days=14)
+    boundary = end - interval
+    current = await repository_metrics(session, user.id, period=(boundary, end))
+    previous = await repository_metrics(session, user.id, period=(boundary - interval, boundary))
     return RepositoryPage(
         repositories=[
             RepositoryOverview(**RepositoryRead.model_validate(repo).model_dump(),
-                               metrics=by_repo.get(repo.id, Metrics()))
-            for repo in repos
+                               metrics=by_repo.get(repo.id, Metrics()), latest_pr_at=latest_activity)
+            for repo, latest_activity in repos
         ],
-        metrics=metrics,
+        metrics=combined_metrics(by_repo),
+        comparison=MetricsComparison(current=combined_metrics(current), previous=combined_metrics(previous)),
     )
 
 
@@ -65,6 +83,27 @@ async def update_settings(repo_id: UUID, payload: RepositorySettings, session: D
         setattr(repo, name, value)
     await session.commit()
     return repo
+
+
+@router.post("/onboarding", status_code=204)
+async def configure_repositories(
+    changes: Annotated[list[OnboardingRepository], Body(min_length=1)], session: Db, user: CurrentUser,
+):
+    by_id = {change.id: change for change in changes}
+    if len(by_id) != len(changes):
+        raise HTTPException(422, "Each repository can be configured once per request.")
+    repos = (await session.scalars(select(Repository).where(
+        Repository.id.in_(by_id), Repository.user_id == user.id,
+        Repository.owner_authorized, Repository.installation_available,
+    ).order_by(Repository.id).with_for_update())).all()
+    if len(repos) != len(changes):
+        raise HTTPException(404, "A repository is no longer available. Sync repositories and try again.")
+    for repo in repos:
+        settings = by_id[repo.id]
+        repo.is_active = settings.is_active
+        repo.daily_request_estimate = settings.daily_request_estimate
+    await session.commit()
+    return Response(status_code=204)
 
 
 @router.get("/{repo_id}/analyses", response_model=AnalysisPage)
